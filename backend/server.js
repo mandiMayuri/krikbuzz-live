@@ -44,19 +44,24 @@ const wss = new WebSocket.Server({
 
 // Handle WebSocket Upgrade
 server.on("upgrade", (request, socket, head) => {
-    const pathname = new URL(
-        request.url,
-        `http://${request.headers.host}`
-    ).pathname;
+    try {
+        const pathname = new URL(
+            request.url,
+            `http://${request.headers.host}`
+        ).pathname;
 
-    if (pathname !== "/ws") {
+        if (pathname !== "/ws") {
+            socket.destroy();
+            return;
+        }
+
+        wss.handleUpgrade(request, socket, head, (ws) => {
+            wss.emit("connection", ws, request);
+        });
+
+    } catch (error) {
         socket.destroy();
-        return;
     }
-
-    wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit("connection", ws, request);
-    });
 });
 
 // WebSocket Connection
@@ -70,10 +75,15 @@ wss.on("connection", async (ws, request) => {
         const matchId =
             url.searchParams.get("matchId") || "demo";
 
-        const since =
-            Number(url.searchParams.get("since")) || 0;
+        const since = Math.max(
+            0,
+            Number(url.searchParams.get("since")) || 0
+        );
 
-        // Send missed balls from MongoDB
+        // Store subscribed match ID
+        ws.matchId = matchId;
+
+        // Retrieve missed balls
         const missedBalls = await Ball.find({
             matchId,
             seq: { $gt: since }
@@ -81,25 +91,43 @@ wss.on("connection", async (ws, request) => {
         .sort({ seq: 1 })
         .lean();
 
-        ws.send(JSON.stringify({
-            type: "history",
-            balls: missedBalls
-        }));
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+                type: "history",
+                matchId,
+                balls: missedBalls
+            }));
+        }
 
         console.log(`WebSocket connected: ${matchId}`);
 
+        ws.on("close", () => {
+            console.log(`WebSocket disconnected: ${matchId}`);
+        });
+
+        ws.on("error", (error) => {
+            console.log("WebSocket client error:", error.message);
+        });
+
     } catch (error) {
         console.log("WebSocket error:", error.message);
-        ws.close();
+
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.close();
+        }
     }
 });
 
-// Broadcast New Ball to Connected Clients
+// Broadcast New Ball
 const broadcastBall = (newBall) => {
     wss.clients.forEach((client) => {
-        if (client.readyState === WebSocket.OPEN) {
+        if (
+            client.readyState === WebSocket.OPEN &&
+            client.matchId === newBall.matchId
+        ) {
             client.send(JSON.stringify({
                 type: "ball",
+                matchId: newBall.matchId,
                 ball: newBall
             }));
         }
@@ -111,13 +139,10 @@ const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
     try {
-        // Connect MongoDB
         await connectDB();
 
-        // Start ball simulator with WebSocket broadcasting
         await startSimulator(broadcastBall);
 
-        // Start HTTP server
         server.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
         });
