@@ -2,6 +2,8 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
+const API_URL = import.meta.env.VITE_API_URL;
+
 function AdminUsers() {
     const [users, setUsers] = useState([]);
     const [error, setError] = useState("");
@@ -12,7 +14,7 @@ function AdminUsers() {
             const token = localStorage.getItem("token");
 
             const response = await fetch(
-                "http://localhost:5000/api/admin/users",
+                `${API_URL}/api/admin/users`,
                 {
                     headers: {
                         Authorization: `Bearer ${token}`
@@ -52,7 +54,7 @@ function AdminUsers() {
             const token = localStorage.getItem("token");
 
             const response = await fetch(
-                `http://localhost:5000/api/admin/users/${id}`,
+                `${API_URL}/api/admin/users/${id}`,
                 {
                     method: "DELETE",
                     headers: {
@@ -73,7 +75,6 @@ function AdminUsers() {
             );
 
             setError("");
-
             alert("User deleted successfully");
 
         } catch (err) {
